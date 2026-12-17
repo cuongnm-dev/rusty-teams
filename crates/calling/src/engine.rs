@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::audio_io::AudioMode;
 use crate::call::{AcceptMode, CallOptions, CallSpec, IncomingCall, Plan};
 use crate::control::{CallControl, CallHandle, call_channel};
 use crate::devices::DeviceChoice;
@@ -79,6 +80,8 @@ pub struct EngineConfig {
     pub dump_dir: Option<std::path::PathBuf>,
     /// Page globals of the Trouter client; a second engine in the same tab needs its own.
     pub instance: InstanceNames,
+    /// Audio source and sink for calls; `None` reads `CALLING_AUDIO`.
+    pub audio: Option<AudioMode>,
 }
 
 const KEPT_CALL_DUMPS: usize = 5;
@@ -114,6 +117,7 @@ impl Default for EngineConfig {
             trace: std::env::var_os(TRACE_ENV).is_some(),
             dump_dir: None,
             instance: calling_instance_names(),
+            audio: None,
         }
     }
 }
@@ -273,6 +277,7 @@ impl Inner {
                 .expect("default camera lock")
                 .clone(),
             mic: *self.default_mic.lock().expect("default mic lock"),
+            audio: self.config.audio.unwrap_or_else(AudioMode::from_env),
             ..CallOptions::default()
         }
     }

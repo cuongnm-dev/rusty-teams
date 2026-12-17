@@ -1,10 +1,12 @@
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use libwebrtc::audio_source::native::NativeAudioSource;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::prelude::*;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio::time::interval;
 
@@ -25,6 +27,9 @@ pub enum AudioMode {
     Tone,
     Silence,
     File,
+    /// The call's microphone comes from [`push_microphone_pcm`] and the far end goes to
+    /// [`take_far_end`], both 48 kHz mono PCM16. No sound device is opened.
+    External,
 }
 
 impl AudioMode {
@@ -37,9 +42,60 @@ impl AudioMode {
             Some("tone") => AudioMode::Tone,
             Some("silence") => AudioMode::Silence,
             Some("file") => AudioMode::File,
+            Some("external") => AudioMode::External,
             _ => AudioMode::Platform,
         }
     }
+}
+
+/// Mono 48 kHz PCM16 toward Teams, at most two seconds of backlog.
+const MIC_QUEUE_MAX: usize = SAMPLE_RATE as usize * 2;
+static MIC_QUEUE: LazyLock<Mutex<VecDeque<i16>>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
+static FAR_END: Mutex<Option<UnboundedSender<Vec<i16>>>> = Mutex::new(None);
+
+/// Queue mono 48 kHz PCM16 for the call's microphone in [`AudioMode::External`]. Audio beyond the
+/// newest two seconds is dropped so a stalled producer cannot add latency to the conversation.
+pub fn push_microphone_pcm(samples: &[i16]) {
+    let Ok(mut queue) = MIC_QUEUE.lock() else {
+        return;
+    };
+    let keep = samples.len().min(MIC_QUEUE_MAX);
+    let overflow = (queue.len() + keep).saturating_sub(MIC_QUEUE_MAX);
+    if overflow > 0 {
+        queue.drain(..overflow);
+    }
+    queue.extend(&samples[samples.len() - keep..]);
+}
+
+/// Receive the far end's mono 48 kHz PCM16 frames for the next call in [`AudioMode::External`].
+/// Replaces the sender of an earlier call; the previous receiver sees the channel close.
+pub fn take_far_end() -> UnboundedReceiver<Vec<i16>> {
+    let (sender, receiver) = unbounded_channel();
+    if let Ok(mut slot) = FAR_END.lock() {
+        *slot = Some(sender);
+    }
+    receiver
+}
+
+pub(crate) fn deliver_far_end(samples: Vec<i16>) {
+    if let Ok(slot) = FAR_END.lock()
+        && let Some(sender) = slot.as_ref()
+    {
+        let _ = sender.send(samples);
+    }
+}
+
+fn take_microphone_frame() -> Vec<i16> {
+    let mut frame = vec![0i16; FRAME_SAMPLES];
+    if let Ok(mut queue) = MIC_QUEUE.lock() {
+        for sample in &mut frame {
+            let Some(next) = queue.pop_front() else {
+                break;
+            };
+            *sample = next;
+        }
+    }
+    frame
 }
 
 pub struct AudioSetup {
@@ -159,6 +215,7 @@ impl AudioSetup {
                     FrameGenerator::Clip,
                 ),
             AudioMode::Tone => FrameGenerator::Sine(SineGenerator::new(tone_hz, TONE_AMPLITUDE)),
+            AudioMode::External => FrameGenerator::External,
             AudioMode::Platform | AudioMode::Silence => {
                 FrameGenerator::Sine(SineGenerator::new(tone_hz, 0.0))
             }
@@ -254,6 +311,7 @@ pub(crate) fn device_track_option_sets() -> Vec<DeviceTrackOptions> {
 enum FrameGenerator {
     Sine(SineGenerator),
     Clip(ClipGenerator),
+    External,
 }
 
 impl FrameGenerator {
@@ -261,6 +319,7 @@ impl FrameGenerator {
         match self {
             FrameGenerator::Sine(generator) => generator.next_frame(),
             FrameGenerator::Clip(generator) => generator.next_frame(),
+            FrameGenerator::External => take_microphone_frame(),
         }
     }
 }
@@ -295,6 +354,7 @@ mod tests {
         assert_eq!(AudioMode::parse(Some("tone")), AudioMode::Tone);
         assert_eq!(AudioMode::parse(Some("SILENCE")), AudioMode::Silence);
         assert_eq!(AudioMode::parse(Some("file")), AudioMode::File);
+        assert_eq!(AudioMode::parse(Some("external")), AudioMode::External);
         assert_eq!(AudioMode::parse(Some("whatever")), AudioMode::Platform);
     }
 

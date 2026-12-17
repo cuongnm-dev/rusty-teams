@@ -1638,6 +1638,9 @@ pub(super) async fn on_peer_event(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving");
+            if options.audio == AudioMode::External {
+                tokio::spawn(audio_switch::external_far_end(remote_track.clone()));
+            }
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
             if !had_far_end && s.software_audio.is_some() {
                 sync_software_audio(

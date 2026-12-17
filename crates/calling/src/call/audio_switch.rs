@@ -326,6 +326,15 @@ pub(super) fn sync_software_audio(
     crate::noise_stage::apply_for_outgoing(mic_settings, software_audio.is_none());
 }
 
+/// Forward the far end's 48 kHz mono PCM16 to [`crate::audio_io::take_far_end`] for a call in
+/// [`crate::AudioMode::External`].
+pub(super) async fn external_far_end(track: RtcAudioTrack) {
+    let mut stream = NativeAudioStream::new(track, SAMPLE_RATE as i32, 1);
+    while let Some(frame) = stream.next().await {
+        crate::audio_io::deliver_far_end(frame.data.to_vec());
+    }
+}
+
 pub(super) async fn record_track(
     track: RtcAudioTrack,
     recording: Arc<Mutex<Recording>>,
