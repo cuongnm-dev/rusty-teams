@@ -91,7 +91,7 @@ pub mod wav_dump;
 pub mod whiteboard;
 pub(crate) mod win_timer;
 
-pub use audio_io::{AudioMode, push_microphone_pcm, take_far_end};
+pub use audio_io::{AudioMode, clear_microphone_pcm, push_microphone_pcm, take_far_end};
 pub use background::{BackgroundCache, BackgroundChoice, BackgroundPicture, DefaultBackground};
 pub use breakout::BreakoutMove;
 pub use call::{AcceptMode, CallOptions, CallReport, CallSpec, run_test_call};

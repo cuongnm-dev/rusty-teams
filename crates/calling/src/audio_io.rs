@@ -67,6 +67,13 @@ pub fn push_microphone_pcm(samples: &[i16]) {
     queue.extend(&samples[samples.len() - keep..]);
 }
 
+/// Drop microphone audio queued for [`AudioMode::External`], for a host flush (barge-in, hangup).
+pub fn clear_microphone_pcm() {
+    if let Ok(mut queue) = MIC_QUEUE.lock() {
+        queue.clear();
+    }
+}
+
 /// Receive the far end's mono 48 kHz PCM16 frames for the next call in [`AudioMode::External`].
 /// Replaces the sender of an earlier call; the previous receiver sees the channel close.
 pub fn take_far_end() -> UnboundedReceiver<Vec<i16>> {
