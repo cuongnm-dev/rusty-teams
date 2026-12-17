@@ -400,6 +400,7 @@ pub async fn run_test_call(
             binding: "__testCallRealtime".into(),
             endpoint_storage_key: "__testCallEpid".into(),
         },
+        audio: Some(options.audio),
     };
     let (engine, _events) =
         CallEngine::start(session.clone(), poll_session.clone(), config).await?;
